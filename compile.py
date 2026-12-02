@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
 
-import operator
-from pathlib import Path
 import datetime
-import sys
 import html
+import operator
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
-
-newline = "\n"
-
-
 config = SimpleNamespace(
-    **{
-        "prefixes": SimpleNamespace(
-            **{
-                "raw": "-RAW-",
-                "ignore": "-IGNORE-",
-                "link": "-LINK-",
+    {
+        "postfixes": SimpleNamespace(
+            {
+                "hide": [
+                    ".css",
+                    ".js",
+                ],
+                "raw": [
+                    ".html",
+                    ".pdf",
+                ],
+                "image": [
+                    ".png",
+                    ".jpg",
+                    ".jpeg",
+                    ".gif",
+                ],
+                "ignore": [],
+                "link": [".link"],
             }
         ),
         "ignore": [
@@ -49,7 +58,7 @@ def get_parent(path: str) -> str:
 def main():
     if len(sys.argv) < (3 + 1):
         print("please provide directory, base path, and output file")
-        quit(1)
+        sys.exit(1)
 
     base_output = Path(sys.argv[2])
     if not base_output.is_dir():
@@ -61,59 +70,50 @@ def go_through_dir(
     dir_: Path, base_output: Path, base_path: str, is_first: bool = True
 ):
     if is_first:
-        print("DIR:      " + base_path + " " + str(dir_.absolute()))
+        print("DIR:      " + base_path)
 
-        output = open(base_output / "index.html", "w")
-        output.write(dir_listing(dir_, base_path))
-        output.close()
+        with open(base_output / "index.html", "w") as output:
+            output.write(dir_listing(dir_, base_path))
 
     for file in dir_.iterdir():
         if file.is_file():
-            if config.prefixes.raw in file.name:
-                output = open(base_output / file.name[5:], "wb")
-                output.write(get_raw(file))
-                output.close()
-                print(
-                    "RAW:      "
-                    + base_path
-                    + file.name[5:]
-                    + " "
-                    + str(file.absolute())
-                )
-            elif file.name in config.ignore or config.prefixes.ignore in file.name:
-                print("IGNORING: " + base_path + file.name + " " + str(file.absolute()))
-            elif config.prefixes.link in file.name:
-                print(
-                    "LINK:     "
-                    + base_path
-                    + file.name[6:]
-                    + " "
-                    + str(file.absolute())
-                )
-                print("ERROR: Not Implimented")
+            if file.name in config.ignore or file.name.endswith(
+                tuple(config.postfixes.ignore)
+            ):
+                print("IGNORING: " + base_path + file.name)
+            elif (
+                file.name.endswith(tuple(config.postfixes.hide))
+                or file.name.endswith(tuple(config.postfixes.raw))
+                or file.name.endswith(tuple(config.postfixes.image))
+            ):
+                with open(base_output / file.name, "wb") as output:
+                    output.write(get_raw(file))
+                print("RAW:      " + base_path + file.name)
+            elif file.name.endswith(tuple(config.postfixes.link)):
+                print("LINK:     " + base_path + file.name.rsplit(".", 2)[0])
+                print("ERROR:    ***** NOT IMPLIMENTED *****")
             else:
-                output = open(base_output / (str(file.name) + ".html"), "w")
-                output.write(cat_listing(file, base_path))
-                output.close()
-                print("FILE:     " + base_path + file.name + " " + str(file.absolute()))
+                with open(base_output / (str(file.name) + ".html"), "w") as output:
+                    output.write(cat_listing(file, base_path))
+                print("FILE:     " + base_path + file.name)
 
         elif file.is_dir():
-            print(
-                "DIR:      " + base_path + file.name + "/" + " " + str(file.absolute())
-            )
+            print("DIR:      " + base_path + file.name + "/")
             if not (base_output / file.name).is_dir():
                 (base_output / file.name).mkdir()
 
-            output = open(base_output / file.name / "index.html", "w")
-            output.write(dir_listing(file, base_path + file.name + "/"))
-            output.close()
+            with open(base_output / file.name / "index.html", "w") as output:
+                output.write(dir_listing(file, base_path + file.name + "/"))
 
-            go_through_dir(file, base_output / file.name, base_path + file.name + "/", False)
+            go_through_dir(
+                file, base_output / file.name, base_path + file.name + "/", False
+            )
 
 
 def cat_listing(path: Path, base_path: str):
     return put_in_body(
-        [ls_cmd(path.parent, base_path), cat_cmd(path, base_path), prompt(base_path)], base_path
+        [ls_cmd(path.parent, base_path), cat_cmd(path, base_path), prompt(base_path)],
+        base_path,
     )
 
 
@@ -125,11 +125,11 @@ def put_in_body(elements: list[str], base_path: str):
     base_path = base_path.strip()
     return f"""<html lang="en">
         <head>
-        <title>{config.guestname}@{config.hostname}:~{"" if base_path == "/" else base_path}$</title>
+            <title>{config.guestname}@{config.hostname}:~{"" if base_path == "/" else base_path}$</title>
             <link rel="stylesheet" type="text/css" href="/style.css">
         </head>
         <body>
-            {newline.join(elements)}
+            {"".join(elements)}
         </body>
     </html>"""
 
@@ -140,7 +140,9 @@ def ls_cmd(path: Path, base_path: str) -> str:
 
     for file in path.iterdir():
         if file.is_file() and (
-            file.name not in config.ignore and not prefix_in_name(file.name)
+            file.name not in config.ignore
+            and not file.name.endswith(tuple(config.postfixes.ignore))
+            and not file.name.endswith(tuple(config.postfixes.hide))
         ):
             files.append(
                 [
@@ -158,12 +160,13 @@ def ls_cmd(path: Path, base_path: str) -> str:
                 ]
             )
         if file.is_dir() and (
-            file.name not in config.ignore and not prefix_in_name(file.name)
+            file.name not in config.ignore
+            and not file.name.endswith(tuple(config.postfixes.ignore))
         ):
             files.append(
                 [
                     "drwxr-xr-x",
-                    str((sum(1 for _ in file.iterdir()) + 2)),
+                    str(sum(1 for _ in file.iterdir()) + 2),
                     config.username,
                     config.groupname,
                     "4096",
@@ -179,7 +182,7 @@ def ls_cmd(path: Path, base_path: str) -> str:
     files.append(
         [
             "drwxr-xr-x",
-            str((sum(1 for _ in path.iterdir()) + 2)),
+            str(sum(1 for _ in path.iterdir()) + 2),
             config.username,
             config.groupname,
             "4096",
@@ -193,7 +196,7 @@ def ls_cmd(path: Path, base_path: str) -> str:
     files.append(
         [
             "drwxr-xr-x",
-            str((sum(1 for _ in path.parent.iterdir()) + 2)),
+            str(sum(1 for _ in path.parent.iterdir()) + 2),
             config.username,
             config.groupname,
             "4096",
@@ -208,11 +211,9 @@ def ls_cmd(path: Path, base_path: str) -> str:
 
     for row in range(len(files)):
         for col in range(len(files[row])):
-            if len(files[row][col]) > lengths[col]:
-                lengths[col] = len(files[row][col])
+            lengths[col] = max(lengths[col], len(files[row][col]))
 
     output = prompt(base_path, "ls -al")
-
 
     for row in files:
         output += "<span>"
@@ -224,7 +225,9 @@ def ls_cmd(path: Path, base_path: str) -> str:
             if row[-1] == ".":
                 output += f'<a href="{base_path}" class="dir">.</a></span><br>\n'
             elif row[-1] == "..":
-                output += f'<a href="{get_parent(base_path)}" class="dir">..</a></span><br>\n'
+                output += (
+                    f'<a href="{get_parent(base_path)}" class="dir">..</a></span><br>\n'
+                )
             else:
                 output += f'<a href="{base_path}{row[-1]}/" class="dir">{html.escape(row[-1])}</a></span><br>\n'
         elif row[0][0] == "-":
@@ -236,29 +239,20 @@ def ls_cmd(path: Path, base_path: str) -> str:
 
 
 def cat_cmd(path: Path, base_path: str):
-    file = open(path, "r")
-    contents = file.read()
-    file.close()
+    with open(path, "r") as file:
+        contents = file.read()
     return f"{prompt(base_path, f'cat {path.name}')}<pre>{html.escape(contents)}</pre>"
 
 
 def get_raw(path: Path, _base_path: str = ""):
-    file = open(path, "rb")
-    contents = file.read()
-    file.close()
+    with open(path, "rb") as file:
+        contents = file.read()
     return contents
 
 
 def prompt(path: str, command: str = ""):
     path = path.strip()
     return f'<span><span class="user">{config.guestname}@{config.hostname}</span>:<span class="path">~{"" if path == "/" else path}</span>${"" if command.strip == "" else " " + command}</span><br>\n'
-
-
-def prefix_in_name(name: str) -> bool:
-    for prefix in config.prefixes.__dict__.values():
-        if prefix in name:
-            return True
-    return False
 
 
 if __name__ == "__main__":
